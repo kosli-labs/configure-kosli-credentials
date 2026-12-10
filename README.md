@@ -133,13 +133,24 @@ GitHub decides the `sub` of a job's identity token from what the job is running 
 In a reusable workflow, `sub` is the calling repository's, not that of the repository holding the
 reusable workflow.
 
-A GitHub organization or repository can change the format of `sub`, so the surest way to get it
-right is to run the action once: it prints the `sub` it presented, both when the exchange succeeds
-and when it is refused. GitHub documents the claims in its
+The `<owner>/<repo>` part has two forms. GitHub writes it with the owner's and the repository's
+numeric IDs, as `<owner>@<owner-id>/<repo>@<repo-id>`, for a repository created, renamed or
+transferred after 15 July 2026, and for one that has opted in to what GitHub calls immutable
+subject claims. Older repositories keep the names alone. This repository is a new one, and its
+own pull requests present:
+
+```text
+repo:kosli-labs@310659417/configure-kosli-credentials@1491590193:pull_request
+```
+
+A GitHub organization or repository can also change which claims make up `sub`. So the surest
+way to get a trust rule right is to run the action once and copy the `sub` it prints: it shows
+the one it presented both when the exchange succeeds and when it is refused. GitHub documents the
+claims and both forms in its
 [OpenID Connect reference](https://docs.github.com/en/actions/reference/security/oidc).
 
 > [!CAUTION]
-> Every pull request in a repository has the same `sub`, `repo:<owner>/<repo>:pull_request`. A
+> Every pull request in a repository has the same `sub`, the one ending `:pull_request`. A
 > trust rule for it admits the run of every pull request in that repository, whatever the pull
 > request changes. Give such a rule a service account that can do no more than you would let any
 > pull request do.

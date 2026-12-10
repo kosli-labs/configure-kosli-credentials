@@ -43,6 +43,17 @@ triggered the run and describe the run. The action is meant for public repositor
 logs anyone can read, so it prints none of them. `claimsOf` in `src/exchange.js` returns only the
 three, so no other claim can reach a message by accident.
 
+## The `sub` is shown, never worked out
+
+The action treats `sub` as opaque text and prints the one GitHub issued, on success as well as
+on refusal, and the documentation tells users to copy it into their trust rule. It does not
+build or check a `sub` from the repository and ref, because the format is not fixed. A
+repository created, renamed or transferred after 15 July 2026, or opted in to GitHub's immutable
+subject claims, has `repo:<owner>@<owner-id>/<repo>@<repo-id>:...` where older ones have
+`repo:<owner>/<repo>:...`, and an organization or repository can change which claims make up
+`sub`. The end-to-end job showed the first of these: this repository presents
+`repo:kosli-labs@310659417/configure-kosli-credentials@1491590193:pull_request`.
+
 ## No token, or part of one, is ever logged
 
 Both tokens are registered with `::add-mask::` the moment they arrive, before anything else is
