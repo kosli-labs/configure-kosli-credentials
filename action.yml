@@ -1,0 +1,25 @@
+name: configure-kosli-credentials
+description: Exchange the job's GitHub Actions identity token for a short-lived Kosli access token
+inputs:
+  host:
+    description: The Kosli host, as the instance knows itself, for example https://app.kosli.com. A comma-separated list of hosts gets one access token per host, joined with commas in the same order.
+    required: false
+    default: https://app.kosli.com
+  org:
+    description: The Kosli org.
+    required: true
+  service-account:
+    description: The Kosli service account to act as. It needs a trust rule that matches this job's identity token.
+    required: true
+  duration-seconds:
+    description: How long the access token should last, in seconds. Left unset, Kosli chooses. A value above the trust rule's limit is refused.
+    required: false
+outputs:
+  expires-in:
+    description: The number of seconds the access token is valid for, counted from when it was issued. With several hosts, the smallest of theirs.
+branding:
+  icon: 'log-in'
+  color: 'blue'
+runs:
+  using: node24
+  main: src/index.js
