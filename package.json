@@ -1,0 +1,15 @@
+{
+  "name": "configure-kosli-credentials",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Exchange a GitHub Actions identity token for a short-lived Kosli access token",
+  "type": "module",
+  "main": "src/index.js",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "test": "node --test --test-timeout=30000 \"test/*.test.js\""
+  }
+}

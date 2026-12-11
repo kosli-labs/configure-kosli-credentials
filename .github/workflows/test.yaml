@@ -1,0 +1,171 @@
+name: Tests
+
+on:
+  push:
+    branches:
+      - main
+  pull_request: {}
+  workflow_dispatch: {}
+
+# This repository is public and so are these logs. No step may print a token, a part of
+# one, or any claim of an identity token other than sub, aud and iss.
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  unit:
+    name: Unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      # There are no dependencies, so there is nothing to install.
+      - name: Run unit tests
+        run: npm test
+
+  # Runs the action as a workflow would (`uses: ./`) against a stub of a Kosli host on
+  # localhost. The identity token is a real one from GitHub, so this proves the request to
+  # GitHub, the form the action sends and what it exports. It needs no secret and talks to
+  # no Kosli instance.
+  end-to-end:
+    name: End to end against a stub
+    # GitHub does not give id-token: write to a pull request from a fork.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      STUB_ONE: http://localhost:8401
+      STUB_TWO: http://127.0.0.1:8402
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Start two stubs of the Kosli token exchange
+        run: |
+          node test/e2e/stub-kosli.js "${STUB_ONE}" stub-access-token-one 300 > "${RUNNER_TEMP}/stub-one.log" 2>&1 &
+          node test/e2e/stub-kosli.js "${STUB_TWO}" stub-access-token-two 120 > "${RUNNER_TEMP}/stub-two.log" 2>&1 &
+          for stub in "${STUB_ONE}" "${STUB_TWO}"; do
+            curl --silent --fail --output /dev/null --retry 20 --retry-delay 1 --retry-connrefused "${stub}/ready"
+          done
+
+      - name: Ask for a service account the stub refuses
+        id: refused
+        continue-on-error: true
+        uses: ./
+        with:
+          host: ${{ env.STUB_ONE }}
+          org: stub-org
+          service-account: not-trusted
+
+      - name: Verify the refusal failed the step and exported nothing
+        env:
+          OUTCOME: ${{ steps.refused.outcome }}
+        run: |
+          if [ "${OUTCOME}" != "failure" ]; then
+            echo "expected the refused step to fail, but its outcome was ${OUTCOME}"
+            exit 1
+          fi
+          for name in KOSLI_API_TOKEN KOSLI_HOST KOSLI_ORG; do
+            if [ -n "${!name+set}" ]; then
+              echo "${name} was exported by a step that failed"
+              exit 1
+            fi
+          done
+
+      - name: Configure credentials for one host
+        id: one
+        uses: ./
+        with:
+          # The trailing slash is on purpose: the action takes one off.
+          host: ${{ env.STUB_ONE }}/
+          org: stub-org
+          service-account: ci
+          duration-seconds: 90
+
+      - name: Verify what one host exported
+        env:
+          EXPIRES_IN: ${{ steps.one.outputs.expires-in }}
+        run: |
+          # The token is compared and never printed.
+          if [ "${KOSLI_API_TOKEN}" != "stub-access-token-one" ]; then
+            echo "KOSLI_API_TOKEN is not the token the stub issued"
+            exit 1
+          fi
+          if [ "${KOSLI_HOST}" != "${STUB_ONE}" ]; then
+            echo "KOSLI_HOST is ${KOSLI_HOST}"
+            exit 1
+          fi
+          if [ "${KOSLI_ORG}" != "stub-org" ]; then
+            echo "KOSLI_ORG is ${KOSLI_ORG}"
+            exit 1
+          fi
+          if [ "${EXPIRES_IN}" != "90" ]; then
+            echo "the expires-in output is ${EXPIRES_IN}"
+            exit 1
+          fi
+
+      - name: Configure credentials for two hosts
+        id: two
+        uses: ./
+        with:
+          host: ${{ env.STUB_ONE }}, ${{ env.STUB_TWO }}
+          org: stub-org
+          service-account: ci
+
+      - name: Verify what two hosts exported
+        env:
+          EXPIRES_IN: ${{ steps.two.outputs.expires-in }}
+        run: |
+          if [ "${KOSLI_API_TOKEN}" != "stub-access-token-one,stub-access-token-two" ]; then
+            echo "KOSLI_API_TOKEN is not the two stubs' tokens in the hosts' order"
+            exit 1
+          fi
+          if [ "${KOSLI_HOST}" != "${STUB_ONE},${STUB_TWO}" ]; then
+            echo "KOSLI_HOST is ${KOSLI_HOST}"
+            exit 1
+          fi
+          if [ "${EXPIRES_IN}" != "120" ]; then
+            echo "the expires-in output is ${EXPIRES_IN}"
+            exit 1
+          fi
+
+      - name: Verify what the stubs were asked
+        if: always()
+        run: |
+          # Each line names the form fields and the claims sub, aud and iss; nothing else.
+          cat "${RUNNER_TEMP}/stub-one.log" "${RUNNER_TEMP}/stub-two.log"
+          if grep --quiet --extended-regexp '^(malformed exchange|unexpected request)' "${RUNNER_TEMP}"/stub-*.log; then
+            echo "a stub received a request it did not expect"
+            exit 1
+          fi
+          granted=$(cat "${RUNNER_TEMP}"/stub-*.log | grep --count '^granted exchange' || true)
+          refused=$(cat "${RUNNER_TEMP}"/stub-*.log | grep --count '^refused exchange' || true)
+          if [ "${granted}" != "3" ] || [ "${refused}" != "1" ]; then
+            echo "expected 3 granted exchanges and 1 refused, saw ${granted} and ${refused}"
+            exit 1
+          fi
